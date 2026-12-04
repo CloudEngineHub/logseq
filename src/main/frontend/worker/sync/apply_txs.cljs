@@ -296,12 +296,10 @@
        (not= :batch-import-edn (:outliner-op tx-meta))))
 
 (defn- tx-meta-outliner-op
-  [tx-meta]
-  (if (= :fix (:original-outliner-op tx-meta))
-    :fix
-    (or (:outliner-op tx-meta)
-        (when (:db-migrate? tx-meta)
-          :db-migrate))))
+  [{:keys [original-outliner-op outliner-op db-migrate?]}]
+  (if (contains? #{:fix :db-migrate} original-outliner-op)
+    original-outliner-op
+    (or outliner-op (when db-migrate? :db-migrate))))
 
 (defn- apply-tx-meta
   [remote-tx]
@@ -812,6 +810,26 @@
     (mark-failed-txs! repo (mapv :tx-id failed))
     (mark-pending-txs-false! repo (mapv :tx-id no-op))))
 
+(defn- exclude-rejected-order-restorations
+  [{:keys [db-after] :as tx-report} rejected-txs]
+  (when tx-report
+    (let [restored-orders (into #{}
+                                (comp (filter #(= :fix (:outliner-op %)))
+                                      (mapcat :reversed-tx)
+                                      (keep (fn [[op block attr order]]
+                                              (when (and (= :db/add op) (= :block/order attr))
+                                                (when-let [eid (d/entid db-after block)]
+                                                  [eid order])))))
+                                rejected-txs)]
+      ;; The rollback restores the server's orders. Do not use those restored
+      ;; facts as triggers to immediately regenerate the rejected repair.
+      (cond-> tx-report
+        (seq restored-orders)
+        (update :tx-data #(remove (fn [[e a v _ added?]]
+                                    (and added? (= :block/order a)
+                                         (contains? restored-orders [e v])))
+                                  %))))))
+
 (defn rollback-and-mark-failed-txs!
   [repo tx-ids]
   (let [rejected-tx-ids (->> tx-ids (filter uuid?) set)]
@@ -823,9 +841,8 @@
                                       vec)]
           (when (seq rejected-and-after)
             (let [rebase-db-before @conn
-                  rebase-txs (->> rejected-and-after
-                                  (remove #(contains? rejected-tx-ids (:tx-id %)))
-                                  vec)
+                  {rejected-txs true rebase-txs false}
+                  (group-by #(contains? rejected-tx-ids (:tx-id %)) rejected-and-after)
                   *rebase-tx-reports (atom [])
                   *rebase-results (atom [])]
               (try
@@ -845,7 +862,7 @@
                                       (swap! *rebase-tx-reports conj tx-report)))})]
                   (doseq [tx-report @*rebase-tx-reports]
                     (handle-local-tx! repo tx-report))
-                  (repair-applied-txs! conn tx-report)
+                  (repair-applied-txs! conn (exclude-rejected-order-restorations tx-report rejected-txs))
                   (let [replay-tx-ids (into #{} (comp (filter local-tx-has-replay-data?)
                                                      (map :tx-id))
                                             rebase-txs)]
