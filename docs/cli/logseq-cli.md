@@ -11,6 +11,8 @@ pnpm db-worker-node:release:bundle
 
 `pnpm cli:release` bundles the `cli/` runtime and stages it to `static/logseq-cli.js`, which is the stable local, npm package, and desktop packaging runtime path.
 
+Build with OCaml 5.5.2, opam 2.6.1, and Dune 3.24.2; compiler and Melange constraints are declared in `cli/dune-project`.
+
 `pnpm db-worker-node:release:bundle` compiles and bundles `db-worker-node` with Vite, and writes a standalone runtime to `dist/db-worker-node.js` plus an asset manifest at `dist/db-worker-node-assets.json` (which may contain an empty `assets` array when no extra files are required).
 
 ## db-worker-node lifecycle
@@ -228,7 +230,7 @@ Use the UUID from `create` or `list` as `task_uuid`. With `--output json`, write
 
 The listener picks up overdue tasks at startup and marks each task DOING while it runs. On success, the listener marks the task DONE. Logseq advances repeating tasks according to their Repeat settings and returns them to TODO.
 
-Each run writes its conclusion to a top-level block in the Journal for the day the run started, in the listener's local time. The first child of both the creation confirmation and the result links to the source as `Scheduled task: [[<task-uuid>]]`. Details follow the link. Add a TODO beneath today's result to continue that run's conversation while the task remains scheduled.
+Each run writes its conclusion to a top-level block in the Journal for the day the run started, in the listener's local time. The first child of both the creation confirmation and the result links to the source as `[View scheduled task]([[<task-uuid>]])`. Details follow the link. To follow up with a bot, add a non-empty TODO under any top-level block it authored in today's Journal.
 
 ### Shell completion
 
